@@ -1,0 +1,53 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: rabbitmq
+    hostname: rabbitmq-node
+    ports:
+      - "15672:15672"          # management UI only; AMQP stays internal
+    environment:
+      RABBITMQ_DEFAULT_USER: myuser
+      RABBITMQ_DEFAULT_PASS: mypassword
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+
+  api:
+    build: .
+    command: gunicorn -w 4 -b 0.0.0.0:8000 api:api
+    ports:
+      - "8000:8000"
+    environment: &env
+      CELERY_BROKER_URL: amqp://myuser:mypassword@rabbitmq:5672//
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    volumes:
+      - shared_data:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  worker-pdf:
+    build: .
+    command: celery -A celery_app worker -Q pdf -c 2 -l info
+    environment: *env
+    volumes:
+      - shared_data:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+volumes:
+  shared_data:
+  rabbitmq_data:
+
